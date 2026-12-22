@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#05080d" />
+  <title>Dhundh · धुंध — fog co-pilot for Indian highways</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2305080d'/%3E%3Cpath d='M10 26h44M6 36h52M14 46h36' stroke='%23cbd5e1' stroke-width='5' stroke-linecap='round' opacity='.8'/%3E%3Ccircle cx='24' cy='18' r='3' fill='%23ef4444'/%3E%3Ccircle cx='40' cy='18' r='3' fill='%23ef4444'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <div id="app">
+    <section id="feed">
+      <canvas id="gl"></canvas>
+      <video id="cam" playsinline muted hidden></video>
+      <canvas id="overlay"></canvas>
+      <div id="dash"></div>
+
+      <header id="topbar">
+        <div class="brand"><span class="hi">धुंध</span><span class="en">Dhundh</span><span class="tag">fog co-pilot · NH 44</span></div>
+        <div class="chips">
+          <button id="srcSim" class="chip on" title="three.js simulator">SIM</button>
+          <button id="srcPhone" class="chip" title="Phone camera + GPS">PHONE</button>
+          <span id="awsChip" class="chip aws">AWS · …</span>
+          <button id="langBtn" class="chip">EN | हिं</button>
+          <button id="voiceBtn" class="chip on">🔊 VOICE</button>
+          <span id="fpsChip" class="chip dim">— fps</span>
+        </div>
+      </header>
+
+      <div id="banner" class="lvl-clear">
+        <div class="b-level" id="bLevel">CLEAR</div>
+        <div class="b-text">
+          <div class="b-en" id="bEn">Starting…</div>
+          <div class="b-hi" id="bHi"></div>
+        </div>
+        <div class="b-dist" id="bDist"></div>
+      </div>
+
+      <div id="visCard" class="card">
+        <div class="k">VISIBILITY <span class="hi">दृश्यता</span></div>
+        <div class="v"><span id="visNum">—</span><small>m</small></div>
+        <div class="row"><span class="lbl">camera estimate</span><span id="confBar" class="bar"><i></i></span></div>
+        <div class="row truth" id="truthRow"><span class="lbl">sim truth</span><b id="truthNum">—</b></div>
+        <canvas id="spark" width="520" height="120"></canvas>
+        <div class="legend"><i class="l-est"></i>estimate <i class="l-truth"></i>sim truth · last 60 s</div>
+      </div>
+
+      <div id="speedCard" class="card">
+        <svg viewBox="0 0 200 200" id="ring">
+          <circle cx="100" cy="100" r="84" class="track" />
+          <circle cx="100" cy="100" r="84" class="safe" id="ringSafe" />
+          <circle cx="100" cy="100" r="84" class="cur" id="ringCur" />
+          <line x1="100" y1="10" x2="100" y2="30" class="tick" id="ringTick" />
+        </svg>
+        <div class="sp-center">
+          <div class="sp-cur" id="spCur">—</div>
+          <div class="sp-unit">km/h</div>
+          <div class="sp-safe">SAFE <b id="spSafe">—</b> <span class="hi">सुरक्षित</span></div>
+        </div>
+      </div>
+
+      <div id="eyeCard" class="card">
+        <div class="k">WHAT THE ESTIMATOR SEES <span class="dim">320×180 · <span id="eyeHz">5</span> Hz · <span id="eyeMs">—</span> ms</span></div>
+        <canvas id="eye" width="320" height="180"></canvas>
+        <div class="k2" id="eyeInfo">dark channel · ground-plane fit · worker</div>
+      </div>
+
+      <div id="caption"><div class="c-aws" id="cAws"></div><div class="c-text" id="cText"></div></div>
+      <div id="say"></div>
+      <div id="calib" hidden>
+        <div class="calib-line" id="calibLine"></div>
+        <div class="calib-box card">
+          <b>Tap the horizon</b> <span class="hi">क्षितिज पर टैप करें</span>
+          <label>Camera height <input id="camH" type="number" step="0.05" value="1.3" /> m</label>
+          <label>Vertical FOV <input id="camFov" type="number" step="1" value="52" />°</label>
+          <button id="calibDone" class="chip on">Done</button>
+        </div>
+      </div>
+      <div id="start" class="overlay">
+        <div class="start-card">
+          <div class="big"><span class="hi">धुंध</span> Dhundh</div>
+          <p>The cars ahead warn the cars behind. A phone on the dashboard measures how far you can see, spots tail lights, speaks a safe speed, and adds to a shared live fog map.</p>
+          <p class="dim">It does not see through fog. It tells you how far you can see, and what the cars ahead already saw.</p>
+          <button id="startBtn" class="cta">Start simulated drive ▸</button>
+          <button id="startPhone" class="cta ghost">Use phone camera 📷</button>
+          <div class="dim small">Keys: ↑/↓ speed · A auto-drive · L language · V voice · M map</div>
+        </div>
+      </div>
+    </section>
+
+    <aside id="side">
+      <div class="side-head">
+        <div><b>Live fog map</b> <span class="hi">कोहरा नक्शा</span></div>
+        <div class="legend2"><i class="s-rep"></i>reported <i class="s-conf"></i>confirmed <i class="s-clr"></i>clearing</div>
+      </div>
+      <div id="mapwrap"><canvas id="strip"></canvas><div id="geomap" hidden></div></div>
+      <div class="side-head small"><b>Cloud events</b><span class="dim" id="netInfo"></span></div>
+      <ol id="log"></ol>
+    </aside>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
