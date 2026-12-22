@@ -1,0 +1,119 @@
+name: CI and Container Publish
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test, Typecheck, and Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build web and server
+        run: |
+          npm run build
+          npm run build:server
+
+      - name: Unit tests
+        run: npm test
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate AWS SAM template and Step Functions ASL
+        run: |
+          pip install --quiet pyyaml
+          python3 infra/check.py
+
+  docker:
+    name: Docker Build and Smoke Test
+    runs-on: ubuntu-latest
+    needs: [test]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t dhundh:ci .
+
+      - name: Start container and smoke test
+        run: |
+          docker run -d --name dhundh-ci -p 8787:8787 \
+            -e DHUNDH_PLATFORM=azure \
+            -e DHUNDH_REGION=uaenorth \
+            dhundh:ci
+          trap 'docker logs dhundh-ci || true; docker rm -f dhundh-ci || true' EXIT
+
+          for i in $(seq 30); do
+            if curl -fsS http://127.0.0.1:8787/api/health; then
+              echo ""
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:8787/api/config | grep -q '"platform":"azure"'
+          curl -fsSI http://127.0.0.1:8787/ | grep -iq 'text/html'
+          curl -fsSI http://127.0.0.1:8787/fonts/Inter.ttf | grep -iq 'font/ttf'
+
+          now_ms=$(date +%s000)
+          for car in car-1 car-2 car-3; do
+            curl -fsS -X POST http://127.0.0.1:8787/api/reports \
+              -H 'content-type: application/json' \
+              -d "{\"carId\":\"${car}\",\"ts\":${now_ms},\"pos\":{\"lat\":29.0306,\"lon\":77.0716},\"headingDeg\":350,\"speedKmh\":40,\"visibilityM\":45,\"confidence\":0.85,\"hazards\":[],\"source\":\"camera\"}"
+            echo ""
+          done
+          curl -fsS http://127.0.0.1:8787/api/fog | grep -q '"status":"confirmed"'
+
+  publish:
+    name: Publish Docker image to GHCR
+    runs-on: ubuntu-latest
+    needs: [test, docker]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          labels: |
+            org.opencontainers.image.source=https://github.com/keshavdhingra001/dhundh
+          tags: |
+            ghcr.io/keshavdhingra001/dhundh:latest
+            ghcr.io/keshavdhingra001/dhundh:${{ github.sha }}

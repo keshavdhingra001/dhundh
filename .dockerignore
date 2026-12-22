@@ -1,0 +1,11 @@
+.git
+.github
+.aws-sam
+node_modules
+dist
+docs
+infra
+lambda
+scripts
+recordings
+*.log
