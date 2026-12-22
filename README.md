@@ -3,6 +3,11 @@
 **A phone on the dashboard measures how far you can see, speaks a safe speed in Hindi or English, and shares
 fog live, so the cars ahead warn the cars behind.**
 
+**Live deployment (Azure Container Apps, HTTPS):** <https://dhundh.salmonbay-35fb2f75.uaenorth.azurecontainerapps.io/>
+— [Scripted demo drive](https://dhundh.salmonbay-35fb2f75.uaenorth.azurecontainerapps.io/?demo=1) ·
+[Hindi demo](https://dhundh.salmonbay-35fb2f75.uaenorth.azurecontainerapps.io/?demo=1&lang=hi) ·
+[Estimator self-test](https://dhundh.salmonbay-35fb2f75.uaenorth.azurecontainerapps.io/?selftest=1)
+
 ![Dhundh in a fog bank on NH-44: the estimator reads 49 m against a simulator truth of 42 m, finds a truck's
 weak tail lights 19 m ahead, and the crowd map shows the cell confirmed by 5 cars](docs/screens/hero-2-truck-in-fog.png)
 
@@ -84,6 +89,32 @@ The tests cover the estimator's accuracy (the error table is printed on every ru
 [ACCURACY.md](docs/ACCURACY.md)), tail-light pairing, stopping distances, the fog-cell state machine, the
 HTTP API and Lambda handlers, DynamoDB optimistic-concurrency retries against a fake client, the Bedrock guard,
 the voice de-duplication and the demo script.
+
+## Deploy to Azure Container Apps (Docker / GHCR)
+
+The repository includes a multi-stage [`Dockerfile`](Dockerfile) and GitHub Actions pipeline
+([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) that runs tests, builds both the Vite frontend and compiled
+Node.js server (`npm run build && npm run build:server`), smoke-tests the container, and publishes
+`ghcr.io/keshavdhingra001/dhundh:latest` (and `:<sha>`) on every push to `main`.
+
+```bash
+# Run locally with Docker
+docker build -t dhundh .
+docker run --rm -p 8787:8787 -e DHUNDH_PLATFORM=azure -e DHUNDH_REGION=uaenorth dhundh
+
+# Deploy to Azure Container Apps (HTTPS ingress enables Phone camera + GPS mode)
+az containerapp create \
+  --name dhundh \
+  --resource-group <resource-group> \
+  --environment <containerapps-env> \
+  --image ghcr.io/keshavdhingra001/dhundh:latest \
+  --ingress external --target-port 8787 --transport http \
+  --min-replicas 0 --max-replicas 1 --cpu 0.5 --memory 1.0Gi \
+  --env-vars NODE_ENV=production HOST=0.0.0.0 PORT=8787 DHUNDH_PLATFORM=azure DHUNDH_REGION=uaenorth
+```
+
+With `--max-replicas 1`, all connected browsers share the live in-memory `FogField` and receive real-time cell
+transitions over Server-Sent Events (`/api/events`), while scaling to zero when idle.
 
 ## Deploy to AWS
 
