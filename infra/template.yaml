@@ -1,0 +1,425 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Dhundh - fog co-pilot for Indian highways. HTTP API + Lambda (shared core), DynamoDB fog cells with
+  optimistic concurrency, Step Functions crowd-confirmation loop, Bedrock Nova 2 Lite (words only, guarded),
+  Polly Kajal voice, Amazon Location map, S3 + CloudFront web.
+
+Parameters:
+  BedrockModelId:
+    Type: String
+    Default: us.amazon.nova-2-lite-v1:0
+    Description: >
+      Nova 2 Lite geo-US cross-region inference profile (Nova 2 Lite has no in-region on-demand).
+      https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-2-lite.html
+  BedrockFoundationModelId:
+    Type: String
+    Default: amazon.nova-2-lite-v1:0
+    Description: Foundation model behind the inference profile (for the IAM resource ARN).
+  MapApiKeyValue:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: >
+      The Amazon Location API key VALUE (CloudFormation cannot read it back). Leave empty on first deploy,
+      then redeploy with the value from `aws location describe-key` (see infra/README.md).
+  MapStyle:
+    Type: String
+    Default: Standard
+    AllowedValues: [Standard, Monochrome, Hybrid, Satellite]
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+
+Conditions:
+  HasMapKey: !Not [!Equals [!Ref MapApiKeyValue, '']]
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]
+    MemorySize: 512
+    Timeout: 10
+    Tracing: Active
+    LoggingConfig:
+      LogFormat: JSON
+    Environment:
+      Variables:
+        DHUNDH_TABLE: !Ref FogTable
+        NODE_OPTIONS: --enable-source-maps
+
+Resources:
+  # ---------------------------------------------------------------- data
+  FogTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: cellId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: cellId, KeyType: HASH }
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      # NEW_AND_OLD_IMAGES (not NEW_IMAGE): the stream handler compares firstSeen old vs new to detect a
+      # revived cell without starting an execution on every report write.
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      SSESpecification:
+        SSEEnabled: true
+
+  # ---------------------------------------------------------------- API
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # Global backstop for abuse; per-car and per-IP limits live in the Lambda.
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 200
+        ThrottlingRateLimit: 100
+      # Production traffic is same-origin through CloudFront (/api/* behaviour), so CORS is only for a
+      # local Vite dev server pointed at the deployed API. (Referencing the distribution here would be circular.)
+      CorsConfiguration:
+        AllowOrigins:
+          - http://localhost:5173
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type]
+        MaxAge: 600
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Platform: node
+        Minify: true
+        Sourcemap: true
+        OutExtension: [.js=.mjs]
+        EntryPoints: [lambda/api.ts]
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+    Properties:
+      CodeUri: ../
+      Handler: api.handler
+      Description: Dhundh HTTP API (reports, fog, describe, speak, config)
+      Environment:
+        Variables:
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          MAP_STYLE: !Ref MapStyle
+          MAP_API_KEY: !If [HasMapKey, !Ref MapApiKeyValue, !Ref AWS::NoValue]
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /api/{proxy+}
+            Method: ANY
+      Policies:
+        - Statement:
+            - Sid: FogCells
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem, dynamodb:Scan]
+              Resource: !GetAtt FogTable.Arn
+            - Sid: NovaViaInferenceProfile
+              Effect: Allow
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+                # A geo-US profile may route to any US region, so the foundation model is allowed in all of them.
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockFoundationModelId}
+            - Sid: Voice
+              Effect: Allow
+              Action: polly:SynthesizeSpeech
+              Resource: '*' # Polly has no resource-level scoping for SynthesizeSpeech without lexicons
+
+  ApiFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ApiFunction}
+      RetentionInDays: !Ref LogRetentionDays
+
+  # ---------------------------------------------------------------- confirmation loop
+  StreamFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Platform: node
+        Minify: true
+        Sourcemap: true
+        OutExtension: [.js=.mjs]
+        EntryPoints: [lambda/stream.ts]
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+    Properties:
+      CodeUri: ../
+      Handler: stream.handler
+      Description: Starts one confirmation execution per fog cell lifecycle
+      Environment:
+        Variables:
+          STATE_MACHINE_ARN: !Ref ConfirmStateMachine
+      Events:
+        CellStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt FogTable.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 100
+            MaximumBatchingWindowInSeconds: 1
+            MaximumRetryAttempts: 5
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes: [ReportBatchItemFailures]
+            # Only new or modified cells that are 'reported' can start a lifecycle.
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName":["INSERT","MODIFY"],"dynamodb":{"NewImage":{"status":{"S":["reported"]}}}}'
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt StreamDLQ.Arn
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: states:StartExecution
+              Resource: !Ref ConfirmStateMachine
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt StreamDLQ.Arn
+
+  StreamFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${StreamFunction}
+      RetentionInDays: !Ref LogRetentionDays
+
+  StreamDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  CheckCorroborationFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Platform: node
+        Minify: true
+        Sourcemap: true
+        OutExtension: [.js=.mjs]
+        EntryPoints: [lambda/confirm.ts]
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+    Properties:
+      CodeUri: ../
+      Handler: confirm.checkCorroboration
+      Description: Confirm loop - is the cell corroborated by >= 3 distinct cars?
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt FogTable.Arn
+
+  CheckFreshnessFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Platform: node
+        Minify: true
+        Sourcemap: true
+        OutExtension: [.js=.mjs]
+        EntryPoints: [lambda/confirm.ts]
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+    Properties:
+      CodeUri: ../
+      Handler: confirm.checkFreshness
+      Description: Confirm loop - has the cell gone 20 minutes without reports?
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt FogTable.Arn
+
+  MarkStatusFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        Format: esm
+        Target: es2022
+        Platform: node
+        Minify: true
+        Sourcemap: true
+        OutExtension: [.js=.mjs]
+        EntryPoints: [lambda/confirm.ts]
+        Banner:
+          - js=import { createRequire } from 'module'; const require = createRequire(import.meta.url);
+    Properties:
+      CodeUri: ../
+      Handler: confirm.markStatus
+      Description: Confirm loop - persist confirmed/expired after re-verifying the rules (conditional write)
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource: !GetAtt FogTable.Arn
+
+  ConfirmStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: confirm.asl.json
+      DefinitionSubstitutions:
+        CheckCorroborationArn: !GetAtt CheckCorroborationFunction.Arn
+        CheckFreshnessArn: !GetAtt CheckFreshnessFunction.Arn
+        MarkStatusArn: !GetAtt MarkStatusFunction.Arn
+      Tracing:
+        Enabled: true
+      Policies:
+        - LambdaInvokePolicy: { FunctionName: !Ref CheckCorroborationFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref CheckFreshnessFunction }
+        - LambdaInvokePolicy: { FunctionName: !Ref MarkStatusFunction }
+
+  # ---------------------------------------------------------------- map
+  # Amazon Location Maps v2 (provider styles; no AWS::Location::Map resource is needed any more).
+  # The browser uses this key directly, so it is restricted to map tiles and to our origins.
+  MapApiKey:
+    Type: AWS::Location::APIKey
+    Properties:
+      KeyName: !Sub ${AWS::StackName}-map
+      Description: Dhundh browser map (tiles only, referer-restricted)
+      NoExpiry: true
+      Restrictions:
+        AllowActions: [geo-maps:GetTile, geo-maps:GetStaticMap]
+        AllowResources:
+          - !Sub arn:${AWS::Partition}:geo-maps:${AWS::Region}::provider/default
+        AllowReferers:
+          - !Sub https://${WebDistribution.DomainName}/*
+          - http://localhost:5173/*
+
+  # ---------------------------------------------------------------- web
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+
+  WebBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebBucket
+      PolicyDocument:
+        Statement:
+          - Sid: CloudFrontReadOnly
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub ${WebBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${WebDistribution}
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt WebBucket.Arn, !Sub '${WebBucket.Arn}/*']
+            Condition:
+              Bool: { aws:SecureTransport: 'false' }
+
+  WebOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-web
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # /api/* goes to the HTTP API through CloudFront, so the web app calls same-origin /api (no CORS in prod).
+  # Forwards only what the API needs; never the Host header (API Gateway rejects a foreign Host).
+  ApiOriginRequestPolicy:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Properties:
+      OriginRequestPolicyConfig:
+        Name: !Sub ${AWS::StackName}-api
+        CookiesConfig: { CookieBehavior: none }
+        HeadersConfig:
+          HeaderBehavior: whitelist
+          Headers: [content-type, accept, CloudFront-Viewer-Address]
+        QueryStringsConfig: { QueryStringBehavior: all }
+
+  WebDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: Dhundh web + API
+        HttpVersion: http2and3
+        PriceClass: PriceClass_All # includes Indian edge locations
+        DefaultRootObject: index.html
+        Origins:
+          - Id: web
+            DomainName: !GetAtt WebBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt WebOAC.Id
+            S3OriginConfig: { OriginAccessIdentity: '' }
+          - Id: api
+            DomainName: !Sub ${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+        DefaultCacheBehavior:
+          TargetOriginId: web
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # Managed-SecurityHeadersPolicy
+        CacheBehaviors:
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
+            CachedMethods: [GET, HEAD]
+            Compress: true
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad # Managed-CachingDisabled
+            OriginRequestPolicyId: !Ref ApiOriginRequestPolicy
+
+Outputs:
+  ApiUrl:
+    Description: HTTP API base URL (also reachable same-origin at WebUrl/api)
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  WebUrl:
+    Description: The app
+    Value: !Sub https://${WebDistribution.DomainName}
+  WebBucketName:
+    Description: Upload dist/web here
+    Value: !Ref WebBucket
+  DistributionId:
+    Value: !Ref WebDistribution
+  MapApiKeyName:
+    Description: Read the key value with `aws location describe-key --key-name <this> --query Key --output text`
+    Value: !Ref MapApiKey
+  MapStyleUrl:
+    Description: MapLibre style descriptor (served to the web by GET /api/config once MapApiKeyValue is set)
+    # The key value is not echoed here (NoEcho parameter); append &key=<value> or read it from GET /api/config.
+    Value: !Sub https://maps.geo.${AWS::Region}.amazonaws.com/v2/styles/${MapStyle}/descriptor?color-scheme=Dark&political-view=IND
+  StateMachineArn:
+    Value: !Ref ConfirmStateMachine
+  StreamDLQUrl:
+    Value: !Ref StreamDLQ

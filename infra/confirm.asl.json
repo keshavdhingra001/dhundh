@@ -1,0 +1,165 @@
+{
+  "Comment": "Dhundh crowd-confirmation loop for one fog cell lifecycle (input: {cellId, firstSeen}). Request traffic applies the FogField rules instantly; this machine is the durable clock that re-verifies corroboration after 60 s and expires the cell when reports stop, even if no car ever reports there again. Every task is idempotent and guarded by the cell's firstSeen + version.",
+  "StartAt": "WaitForCorroboration",
+  "States": {
+    "WaitForCorroboration": {
+      "Type": "Wait",
+      "Seconds": 60,
+      "Next": "CheckCorroboration"
+    },
+    "CheckCorroboration": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CheckCorroborationArn}",
+        "Payload": {
+          "cellId.$": "$.cellId",
+          "firstSeen.$": "$.firstSeen"
+        }
+      },
+      "ResultSelector": {
+        "cellId.$": "$.Payload.cellId",
+        "firstSeen.$": "$.Payload.firstSeen",
+        "decision.$": "$.Payload.decision",
+        "reporters.$": "$.Payload.reporters"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException", "States.Timeout"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "TimeoutSeconds": 30,
+      "Next": "Corroborated?"
+    },
+    "Corroborated?": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.decision", "StringEquals": "confirm", "Next": "MarkConfirmed" },
+        { "Variable": "$.decision", "StringEquals": "wait", "Next": "WaitForCorroboration" },
+        { "Variable": "$.decision", "StringEquals": "expire", "Next": "MarkExpired" },
+        { "Variable": "$.decision", "StringEquals": "gone", "Next": "Superseded" }
+      ],
+      "Default": "UnknownDecision"
+    },
+    "MarkConfirmed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${MarkStatusArn}",
+        "Payload": {
+          "cellId.$": "$.cellId",
+          "firstSeen.$": "$.firstSeen",
+          "to": "confirmed"
+        }
+      },
+      "ResultSelector": {
+        "cellId.$": "$.Payload.cellId",
+        "firstSeen.$": "$.Payload.firstSeen",
+        "status.$": "$.Payload.status"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException", "States.Timeout", "VersionConflict"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 5,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "TimeoutSeconds": 30,
+      "Next": "WaitForFreshness"
+    },
+    "WaitForFreshness": {
+      "Type": "Wait",
+      "Seconds": 600,
+      "Next": "CheckFreshness"
+    },
+    "CheckFreshness": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${CheckFreshnessArn}",
+        "Payload": {
+          "cellId.$": "$.cellId",
+          "firstSeen.$": "$.firstSeen"
+        }
+      },
+      "ResultSelector": {
+        "cellId.$": "$.Payload.cellId",
+        "firstSeen.$": "$.Payload.firstSeen",
+        "decision.$": "$.Payload.decision",
+        "status.$": "$.Payload.status"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException", "States.Timeout"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 4,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "TimeoutSeconds": 30,
+      "Next": "StillFresh?"
+    },
+    "StillFresh?": {
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.decision", "StringEquals": "fresh", "Next": "WaitForFreshness" },
+        { "Variable": "$.decision", "StringEquals": "expire", "Next": "MarkExpired" },
+        { "Variable": "$.decision", "StringEquals": "gone", "Next": "Superseded" }
+      ],
+      "Default": "UnknownDecision"
+    },
+    "MarkExpired": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${MarkStatusArn}",
+        "Payload": {
+          "cellId.$": "$.cellId",
+          "firstSeen.$": "$.firstSeen",
+          "to": "expired"
+        }
+      },
+      "ResultSelector": {
+        "cellId.$": "$.Payload.cellId",
+        "firstSeen.$": "$.Payload.firstSeen",
+        "status.$": "$.Payload.status"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException", "States.Timeout", "VersionConflict"],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 5,
+          "BackoffRate": 2,
+          "JitterStrategy": "FULL"
+        }
+      ],
+      "TimeoutSeconds": 30,
+      "Next": "ExpiredOrRevived?"
+    },
+    "ExpiredOrRevived?": {
+      "Comment": "markStatus refuses to expire a cell that received fresh reports meanwhile; then keep watching it.",
+      "Type": "Choice",
+      "Choices": [
+        { "Variable": "$.status", "StringEquals": "expired", "Next": "Expired" }
+      ],
+      "Default": "WaitForFreshness"
+    },
+    "Expired": { "Type": "Succeed" },
+    "Superseded": {
+      "Type": "Succeed",
+      "Comment": "The cell was deleted (TTL) or restarted with a new firstSeen; that lifecycle has its own execution."
+    },
+    "UnknownDecision": {
+      "Type": "Fail",
+      "Error": "UnknownDecision",
+      "Cause": "A task Lambda returned a decision this state machine does not handle."
+    }
+  }
+}
