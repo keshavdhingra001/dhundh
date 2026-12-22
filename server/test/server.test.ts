@@ -1,19 +1,32 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { startServer } from '../src/main.js';
-import { detectMode, mapStyleUrl } from '../src/env.js';
+import { detectMode, mapStyleUrl, wireFromEnv } from '../src/env.js';
 import { report } from './helpers.js';
 
 describe('local node:http server', () => {
   let base = '';
   let srv: ReturnType<typeof startServer>;
+  let webDir = '';
   beforeAll(async () => {
     delete process.env.DHUNDH_TABLE;
-    srv = startServer({ port: 0 });
+    delete process.env.DHUNDH_PLATFORM;
+    delete process.env.DHUNDH_REGION;
+    webDir = mkdtempSync(join(tmpdir(), 'dhundh-web-'));
+    mkdirSync(join(webDir, 'fonts'), { recursive: true });
+    writeFileSync(join(webDir, 'index.html'), '<!doctype html><title>Dhundh</title>');
+    writeFileSync(join(webDir, 'fonts', 'Inter.ttf'), Buffer.from([0, 1, 0, 0]));
+    srv = startServer({ port: 0, webDir });
     await new Promise<void>((ok) => srv.server.once('listening', () => ok()));
     base = `http://127.0.0.1:${(srv.server.address() as AddressInfo).port}`;
   });
-  afterAll(async () => { await srv.close(); });
+  afterAll(async () => {
+    await srv.close();
+    rmSync(webDir, { recursive: true, force: true });
+  });
 
   it('streams transitions over SSE and serves the JSON API', async () => {
     const ctrl = new AbortController();
@@ -31,6 +44,18 @@ describe('local node:http server', () => {
     expect(await (await fetch(`${base}/api/config`)).json()).toEqual({ mode: 'local' });
     expect((await fetch(`${base}/api/reports`, { method: 'POST', body: 'x'.repeat(100_000) })).status).toBe(413);
   });
+
+  it('serves static SPA assets, font MIME types, and HEAD requests cleanly', async () => {
+    const head = await fetch(`${base}/`, { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.headers.get('content-type')).toContain('text/html');
+    expect(await head.text()).toBe('');
+
+    const font = await fetch(`${base}/fonts/Inter.ttf`);
+    expect(font.status).toBe(200);
+    expect(font.headers.get('content-type')).toBe('font/ttf');
+    expect(font.headers.get('cache-control')).toContain('immutable');
+  });
 });
 
 describe('env wiring', () => {
@@ -44,5 +69,9 @@ describe('env wiring', () => {
     expect(mapStyleUrl({ AWS_REGION: 'us-east-1', MAP_API_KEY: 'v1.public.abc' })).toBe(
       'https://maps.geo.us-east-1.amazonaws.com/v2/styles/Standard/descriptor?color-scheme=Dark&political-view=IND&key=v1.public.abc',
     );
+  });
+  it('propagates optional Azure deployment metadata in local runtime mode', () => {
+    const w = wireFromEnv({ DHUNDH_PLATFORM: 'azure', DHUNDH_REGION: 'uaenorth' });
+    expect(w.config).toEqual({ mode: 'local', platform: 'azure', region: 'uaenorth' });
   });
 });

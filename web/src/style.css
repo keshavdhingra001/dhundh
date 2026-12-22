@@ -37,6 +37,8 @@ button { font: inherit; color: inherit; }
 .chip.dim { color: var(--dim); cursor: default; font-family: 'JetBrains Mono', monospace; font-weight: 500; }
 .chip.aws { border-color: rgba(255, 153, 0, 0.55); color: #fdba74; cursor: default; }
 .chip.aws.live { background: rgba(255, 153, 0, 0.16); }
+.chip.aws.azure { border-color: rgba(56, 189, 248, 0.6); color: #7dd3fc; }
+.chip.aws.azure.live { background: rgba(56, 189, 248, 0.16); }
 
 /* advisory banner */
 #banner { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); width: min(980px, 74%); display: flex; align-items: center; gap: 18px;

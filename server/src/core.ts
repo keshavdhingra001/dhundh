@@ -29,6 +29,7 @@ export interface CoreResponse {
 
 export interface CoreConfig {
   mode: 'local' | 'aws';
+  platform?: string;
   region?: string;
   mapStyleUrl?: string;
 }
@@ -156,6 +157,7 @@ export function createCore(deps: CoreDeps): Core {
       const c = deps.config;
       return json(200, {
         mode: c.mode,
+        ...(c.platform ? { platform: c.platform } : {}),
         ...(c.mapStyleUrl ? { mapStyleUrl: c.mapStyleUrl } : {}),
         ...(c.region ? { region: c.region } : {}),
       });

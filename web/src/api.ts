@@ -4,7 +4,7 @@ import type { FogCell, FogReport, Transition } from '../../shared/src/types';
 import { FogField } from '../../shared/src/fogfield';
 import { clock, CAPTURE } from './clock';
 
-export interface ApiConfig { mode: 'local' | 'aws' | 'offline'; mapStyleUrl?: string; region?: string }
+export interface ApiConfig { mode: 'local' | 'aws' | 'offline'; platform?: string; mapStyleUrl?: string; region?: string }
 
 export class Api {
   config: ApiConfig = { mode: 'offline' };

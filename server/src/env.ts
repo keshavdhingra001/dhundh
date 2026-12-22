@@ -34,7 +34,14 @@ export function wireFromEnv(env: NodeJS.ProcessEnv = process.env): Wiring {
   if (mode === 'local') {
     // Optional: DHUNDH_BEDROCK=1 with AWS credentials lets a developer try Nova locally.
     const llm = env.DHUNDH_BEDROCK === '1' && env.AWS_REGION ? createBedrockLlm({ region: env.AWS_REGION, modelId: env.BEDROCK_MODEL_ID }) : null;
-    return { config: { mode }, store: new MemoryStore(), llm, tts: null, bbox };
+    const style = mapStyleUrl(env);
+    const config: CoreConfig = {
+      mode,
+      ...(env.DHUNDH_PLATFORM ? { platform: env.DHUNDH_PLATFORM } : {}),
+      ...(env.DHUNDH_REGION ? { region: env.DHUNDH_REGION } : {}),
+      ...(style ? { mapStyleUrl: style } : {}),
+    };
+    return { config, store: new MemoryStore(), llm, tts: null, bbox };
   }
   const region = env.AWS_REGION!;
   return {

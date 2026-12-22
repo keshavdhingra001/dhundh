@@ -124,10 +124,24 @@ async function boot() {
 
   const cfg = await api.init();
   const awsLive = cfg.mode === 'aws';
+  const azureLive = cfg.platform === 'azure';
   const awsChip = $('awsChip');
-  awsChip.textContent = cfg.mode === 'aws' ? `AWS · live${cfg.region ? ' · ' + cfg.region : ''}` : cfg.mode === 'local' ? 'AWS · local mode' : 'AWS · offline';
-  awsChip.classList.toggle('live', awsLive);
-  $('netInfo').textContent = api.online ? (cfg.mode === 'aws' ? 'API Gateway → Lambda → DynamoDB' : 'local API · same core as Lambda') : 'offline · in-browser fog field';
+  if (awsLive) {
+    awsChip.textContent = `AWS · live${cfg.region ? ' · ' + cfg.region : ''}`;
+  } else if (azureLive) {
+    awsChip.textContent = `Azure · live${cfg.region ? ' · ' + cfg.region : ''}`;
+    awsChip.classList.add('azure');
+  } else {
+    awsChip.textContent = cfg.mode === 'local' ? 'AWS · local mode' : 'AWS · offline';
+  }
+  awsChip.classList.toggle('live', awsLive || azureLive);
+  $('netInfo').textContent = api.online
+    ? awsLive
+      ? 'API Gateway → Lambda → DynamoDB'
+      : azureLive
+        ? 'Azure Container Apps · live SSE + FogField'
+        : 'local API · same core as Lambda'
+    : 'offline · in-browser fog field';
   if (cfg.mapStyleUrl) {
     geo = new GeoMap($('geomap'), cfg.mapStyleUrl, ROUTE);
     $('geomap').hidden = false;
