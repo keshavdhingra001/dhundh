@@ -1,0 +1,203 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#9aa4b2"/>
+    </marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ff9900"/>
+    </marker>
+    <style>
+      .t { fill:#e6edf3; font-size:20px; font-weight:700; }
+      .s { fill:#9aa4b2; font-size:15px; }
+      .xs { fill:#9aa4b2; font-size:13px; }
+      .lab { fill:#c9d1d9; font-size:14px; }
+      .box { fill:#141a22; stroke:#3a4452; stroke-width:1.5; rx:12; }
+      .aws { fill:#1a1610; stroke:#ff9900; stroke-width:1.8; rx:12; }
+      .dev { fill:#0f1c1a; stroke:#2fd3a0; stroke-width:1.8; rx:12; }
+      .sfn { fill:#1a1420; stroke:#c77dff; stroke-width:1.8; rx:12; }
+      .ln { stroke:#9aa4b2; stroke-width:2; fill:none; marker-end:url(#a); }
+      .lo { stroke:#ff9900; stroke-width:2; fill:none; marker-end:url(#ao); }
+      .dash { stroke-dasharray:6 5; }
+      .h { fill:#ff9900; font-size:13px; font-weight:700; letter-spacing:1.5px; }
+      .hd { fill:#2fd3a0; font-size:13px; font-weight:700; letter-spacing:1.5px; }
+      .hs { fill:#c77dff; font-size:13px; font-weight:700; letter-spacing:1.5px; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="1000" fill="#0b0f14"/>
+  <text x="40" y="52" fill="#e6edf3" font-size="30" font-weight="800">Dhundh · architecture</text>
+  <text x="40" y="80" class="s">Deterministic code makes every safety decision. The LLM only rewrites words. Everything also runs locally with no AWS keys (npm run dev).</text>
+
+  <!-- ===================== DEVICE ===================== -->
+  <rect x="40" y="110" width="400" height="500" class="dev"/>
+  <text x="60" y="138" class="hd">ON THE PHONE / BROWSER</text>
+
+  <rect x="62" y="156" width="356" height="62" class="box"/>
+  <text x="80" y="182" class="t">Camera frame</text>
+  <text x="80" y="204" class="s">phone rear camera or three.js simulator</text>
+
+  <rect x="62" y="246" width="356" height="84" class="box"/>
+  <text x="80" y="272" class="t">Visibility estimator</text>
+  <text x="80" y="294" class="s">dark channel + flat-ground fit (Koschmieder)</text>
+  <text x="80" y="315" class="s">tail-light pairs → distance · Web Worker, ~5 Hz</text>
+
+  <rect x="62" y="358" width="356" height="84" class="box"/>
+  <text x="80" y="384" class="t">Advisory (rules, no LLM)</text>
+  <text x="80" y="406" class="s">stopping distance ≤ visibility → safe speed</text>
+  <text x="80" y="427" class="s">+ confirmed fog cells ahead on the route</text>
+
+  <rect x="62" y="470" width="356" height="118" class="box"/>
+  <text x="80" y="496" class="t">HUD · fog map · voice</text>
+  <text x="80" y="518" class="s">EN / हिंदी, never repeats within 20 s</text>
+  <text x="80" y="539" class="s">map: Amazon Location style, else</text>
+  <text x="80" y="560" class="s">a self-drawn NH-44 strip map</text>
+
+  <path d="M240,218 L240,244" class="ln"/>
+  <path d="M240,330 L240,356" class="ln"/>
+  <path d="M240,442 L240,468" class="ln"/>
+
+  <!-- ===================== EDGE ===================== -->
+  <rect x="520" y="110" width="330" height="150" class="aws"/>
+  <text x="540" y="138" class="h">EDGE</text>
+  <text x="540" y="168" class="t">Amazon CloudFront</text>
+  <text x="540" y="190" class="s">/* → S3 (private, OAC, TLS-only)</text>
+  <text x="540" y="211" class="s">/api/* → HTTP API (no cache)</text>
+  <text x="540" y="232" class="s">security-headers policy</text>
+
+  <rect x="520" y="290" width="330" height="96" class="aws"/>
+  <text x="540" y="320" class="t">Amazon API Gateway</text>
+  <text x="540" y="342" class="s">HTTP API · /api/{proxy+}</text>
+  <text x="540" y="363" class="s">stage throttle 100 rps, burst 200</text>
+
+  <rect x="520" y="416" width="330" height="96" class="aws"/>
+  <text x="540" y="446" class="t">Amazon Location Service</text>
+  <text x="540" y="468" class="s">Maps v2 dark style, political-view IND</text>
+  <text x="540" y="489" class="s">API key: tiles only, referer-restricted</text>
+
+  <!-- device ↔ edge -->
+  <path d="M440,190 L518,190" class="lo"/>
+  <text x="446" y="180" class="xs">HTTPS</text>
+  <path d="M685,260 L685,288" class="lo"/>
+  <path d="M440,520 C480,520 480,464 518,464" class="lo dash"/>
+  <text x="452" y="560" class="xs">map tiles</text>
+
+  <!-- ===================== API LAMBDA ===================== -->
+  <rect x="930" y="110" width="330" height="200" class="aws"/>
+  <text x="950" y="138" class="h">COMPUTE · Node 22 · arm64</text>
+  <text x="950" y="168" class="t">Lambda: ApiFunction</text>
+  <text x="950" y="190" class="s">same core as the local server</text>
+  <text x="950" y="214" class="lab">POST /reports · GET /fog · /config</text>
+  <text x="950" y="236" class="lab">POST /describe · POST /speak</text>
+  <text x="950" y="260" class="s">validation · per-car + per-IP limits</text>
+  <text x="950" y="282" class="s">FogField rules → instant transitions</text>
+
+  <path d="M850,338 C890,338 890,220 928,220" class="lo"/>
+
+  <!-- Bedrock + Polly -->
+  <rect x="1330" y="110" width="240" height="140" class="aws"/>
+  <text x="1348" y="140" class="t">Amazon Bedrock</text>
+  <text x="1348" y="162" class="s">Nova 2 Lite (Converse)</text>
+  <text x="1348" y="186" class="lab">rewrites the sentence only</text>
+  <text x="1348" y="207" class="s">numeric/length/script guard</text>
+  <text x="1348" y="228" class="s">2.5 s timeout → template</text>
+
+  <rect x="1330" y="272" width="240" height="100" class="aws"/>
+  <text x="1348" y="302" class="t">Amazon Polly</text>
+  <text x="1348" y="324" class="s">Kajal neural</text>
+  <text x="1348" y="345" class="s">hi-IN / en-IN → audio/mpeg</text>
+
+  <path d="M1260,180 L1328,180" class="lo"/>
+  <path d="M1260,280 C1295,280 1295,320 1328,320" class="lo"/>
+
+  <!-- DynamoDB -->
+  <rect x="930" y="360" width="330" height="140" class="aws"/>
+  <text x="950" y="388" class="h">DATA</text>
+  <text x="950" y="418" class="t">Amazon DynamoDB: FogTable</text>
+  <text x="950" y="440" class="s">one item per geohash-6 cell (~1.2 km)</text>
+  <text x="950" y="461" class="s">version + ConditionExpression · TTL</text>
+  <text x="950" y="482" class="s">on-demand · encrypted · stream</text>
+
+  <path d="M1095,310 L1095,358" class="lo"/>
+  <text x="1104" y="340" class="xs">Get/Put/Scan</text>
+
+  <!-- Stream lambda -->
+  <rect x="1330" y="400" width="240" height="140" class="aws"/>
+  <text x="1348" y="430" class="t">Lambda: Stream</text>
+  <text x="1348" y="452" class="s">filter: status = reported</text>
+  <text x="1348" y="473" class="s">StartExecution, name =</text>
+  <text x="1348" y="494" class="lab">cellId-firstSeen (idempotent)</text>
+  <text x="1348" y="515" class="s">failures → SQS DLQ</text>
+
+  <path d="M1260,450 L1328,450" class="lo"/>
+  <text x="1266" y="440" class="xs">stream</text>
+
+  <!-- ===================== STEP FUNCTIONS ===================== -->
+  <rect x="520" y="600" width="1050" height="300" class="sfn"/>
+  <text x="540" y="628" class="hs">AWS STEP FUNCTIONS (STANDARD) · CROWD-CONFIRMATION LOOP · ONE EXECUTION PER CELL LIFECYCLE</text>
+
+  <path d="M1450,540 L1450,598" class="lo"/>
+
+  <!-- states row -->
+  <g>
+    <rect x="548" y="680" width="140" height="70" class="box"/>
+    <text x="562" y="710" class="t" font-size="17">Wait 60 s</text>
+    <text x="562" y="732" class="xs">others can report</text>
+
+    <rect x="718" y="680" width="214" height="70" class="box"/>
+    <text x="732" y="710" class="t" font-size="17">CheckCorroboration</text>
+    <text x="732" y="732" class="xs">≥ 3 distinct cars, vis ≤ 200 m</text>
+
+    <rect x="962" y="680" width="186" height="70" class="box"/>
+    <text x="976" y="710" class="t" font-size="17">MarkConfirmed</text>
+    <text x="976" y="732" class="xs">re-verify, conditional write</text>
+
+    <rect x="1178" y="680" width="130" height="70" class="box"/>
+    <text x="1190" y="710" class="t" font-size="16">Wait 10 min</text>
+    <text x="1192" y="732" class="xs">durable clock</text>
+
+    <rect x="1338" y="680" width="208" height="70" class="box"/>
+    <text x="1352" y="710" class="t" font-size="17">CheckFreshness</text>
+    <text x="1352" y="732" class="xs">20 min with no reports?</text>
+
+    <rect x="1338" y="800" width="208" height="64" class="box"/>
+    <text x="1352" y="828" class="t" font-size="16">MarkExpired → end</text>
+    <text x="1352" y="850" class="xs">or revived → keep watching</text>
+
+    <rect x="718" y="800" width="430" height="64" class="box"/>
+    <text x="732" y="828" class="t" font-size="17">Superseded → stop</text>
+    <text x="732" y="850" class="xs">"gone": cell replaced · "expire": stale → MarkExpired</text>
+  </g>
+
+  <path d="M688,715 L716,715" class="ln"/>
+  <path d="M932,715 L960,715" class="ln"/>
+  <path d="M1148,715 L1176,715" class="ln"/>
+  <path d="M1308,715 L1336,715" class="ln"/>
+  <path d="M1442,750 L1442,798" class="ln"/>
+  <text x="1450" y="780" class="xs">stale</text>
+  <path d="M800,680 C800,650 618,650 618,678" class="ln"/>
+  <text x="660" y="652" class="xs">wait → loop</text>
+  <path d="M1370,750 C1370,782 1243,782 1243,752" class="ln"/>
+  <text x="1250" y="796" class="xs">fresh → loop</text>
+  <path d="M825,750 L825,798" class="ln"/>
+  <text x="833" y="780" class="xs">gone / expire</text>
+
+  <text x="548" y="886" class="xs">Tasks are three Lambdas with retries + full jitter: CheckCorroboration and CheckFreshness (GetItem only), MarkStatus (GetItem/PutItem).</text>
+
+  <!-- ===================== legend ===================== -->
+  <rect x="40" y="640" width="440" height="260" class="box"/>
+  <text x="60" y="668" class="hd">THE SAME RULES, THREE PLACES</text>
+  <text x="60" y="698" class="lab">shared/src/fogfield.ts (pure TypeScript):</text>
+  <text x="60" y="722" class="s">• reported → confirmed: 3 distinct cars ≤ 200 m in 10 min</text>
+  <text x="60" y="746" class="s">• confirmed → clearing: 2 cars see ≥ 400 m</text>
+  <text x="60" y="770" class="s">• any → expired: no reports for 20 min</text>
+  <text x="60" y="804" class="lab">run on every POST, inside the Step Functions</text>
+  <text x="60" y="826" class="lab">tasks, and in local mode (MemoryStore).</text>
+  <rect x="60" y="852" width="16" height="16" fill="#1a1610" stroke="#ff9900"/>
+  <text x="84" y="866" class="xs">AWS service</text>
+  <rect x="180" y="852" width="16" height="16" fill="#0f1c1a" stroke="#2fd3a0"/>
+  <text x="204" y="866" class="xs">on device</text>
+  <rect x="300" y="852" width="16" height="16" fill="#1a1420" stroke="#c77dff"/>
+  <text x="324" y="866" class="xs">state machine</text>
+
+  <text x="40" y="960" class="xs">Defined in infra/template.yaml (AWS SAM) + infra/confirm.asl.json. Peers in the demo are simulated cars that call the same API.</text>
+</svg>
