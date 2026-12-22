@@ -1,0 +1,34 @@
+{
+  "name": "dhundh",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dhundh: a fog co-pilot for Indian highways. Camera visibility, crowd fog map, voice warnings. Built on AWS.",
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"tsx watch server/src/main.ts\" \"vite\"",
+    "server": "tsx server/src/main.ts",
+    "test": "vitest run",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1194.0",
+    "@aws-sdk/client-dynamodb": "^3.1194.0",
+    "@aws-sdk/client-polly": "^3.1194.0",
+    "@aws-sdk/client-sfn": "^3.1194.0",
+    "@aws-sdk/lib-dynamodb": "^3.1194.0",
+    "@types/aws-lambda": "^8.10.166",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "concurrently": "^10.1.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "maplibre-gl": "^6.23.0",
+    "three": "^0.187.0"
+  }
+}
